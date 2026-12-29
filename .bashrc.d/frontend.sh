@@ -2,10 +2,75 @@
 run_npm() {
   change_dir_if_needed "$1"
 
-  if [[ "$NO_BROWSER" == "1" ]]; then
-    npm run dev
+  local dev_args=()
+  if [[ "$NO_BROWSER" != "1" ]]; then
+    dev_args=(-- --open)
+  fi
+
+  run_dev_server "${dev_args[@]}"
+  local dev_status=$?
+
+  if [[ $dev_status -eq 42 ]]; then
+    echo ""
+    if confirm_action "Run npm build?"; then
+      npm run build && npm run dev "${dev_args[@]}"
+      return
+    fi
+  fi
+
+  return "$dev_status"
+}
+
+run_dev_server() {
+  local missing_build="Failed to resolve entry for package"
+  missing_build+="|(Cannot find (module|package)|Failed to resolve import|Does the file exist|ENOENT|ERR_MODULE_NOT_FOUND).*[/\\\\](dist|build)([/\\\\\"']|$)"
+  missing_build+="|([Rr]un|[Ff]irst).{0,10}(npm|yarn|pnpm) (run )?build"
+  local color_code=$'\e\\[[0-9;]*m'
+  local pid_file
+  pid_file=$(mktemp)
+
+  {
+    echo "$BASHPID" > "$pid_file"
+    FORCE_COLOR=1 exec npm run dev "$@" 2>&1
+  } | {
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      printf '%s\n' "$line"
+
+      plain="$line"
+      while [[ "$plain" =~ $color_code ]]; do
+        plain="${plain//"${BASH_REMATCH[0]}"/}"
+      done
+
+      if [[ "$plain" =~ $missing_build ]]; then
+        while IFS= read -r -t 1 line; do
+          printf '%s\n' "$line"
+        done
+        stop_process_tree "$(<"$pid_file")"
+        exit 42
+      fi
+    done
+  }
+
+  local status=(${PIPESTATUS[@]})
+  rm -f "$pid_file"
+
+  if [[ ${status[1]} -eq 42 ]]; then
+    return 42
+  fi
+  return "${status[0]}"
+}
+
+stop_process_tree() {
+  local pid="$1"
+
+  if [[ -r "/proc/$pid/winpid" ]] && command -v taskkill >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$(<"/proc/$pid/winpid")" >/dev/null 2>&1
   else
-    npm run dev -- --open
+    local child
+    for child in $(pgrep -P "$pid" 2>/dev/null); do
+      stop_process_tree "$child"
+    done
+    kill "$pid" 2>/dev/null
   fi
 }
 
