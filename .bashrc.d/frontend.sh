@@ -7,24 +7,37 @@ run_npm() {
     dev_args=(-- --open)
   fi
 
-  run_dev_server "${dev_args[@]}"
-  local dev_status=$?
+  local check_install=1 check_build=1 dev_status
 
-  if [[ $dev_status -eq 42 ]]; then
-    echo ""
-    if confirm_action "Run npm build?"; then
-      npm run build && npm run dev "${dev_args[@]}"
-      return
+  while true; do
+    run_dev_server "${dev_args[@]}"
+    dev_status=$?
+
+    if [[ $dev_status -eq 43 ]]; then
+      echo ""
+      confirm_action "Run npm install?" || return 1
+      npm install || return
+      check_install=0
+    elif [[ $dev_status -eq 42 ]]; then
+      echo ""
+      confirm_action "Run npm build?" || return 1
+      npm run build || return
+      check_build=0
+    else
+      return "$dev_status"
     fi
-  fi
-
-  return "$dev_status"
+  done
 }
 
 run_dev_server() {
   local missing_build="Failed to resolve entry for package"
   missing_build+="|(Cannot find (module|package)|Failed to resolve import|Does the file exist|ENOENT|ERR_MODULE_NOT_FOUND).*[/\\\\](dist|build)([/\\\\\"']|$)"
   missing_build+="|([Rr]un|[Ff]irst).{0,10}(npm|yarn|pnpm) (run )?build"
+  local bare_name="(@[^/'\"]+/)?[^@./\\\\:'\"][^/\\\\:'\"]*"
+  local missing_install="is not recognized as an internal or external command"
+  missing_install+="|sh: .*: (command )?not found"
+  missing_install+="|(Cannot find (module|package)|Failed to resolve import) ['\"]${bare_name}['\"]"
+  missing_install+="|dependencies are imported but could not be resolved"
   local color_code=$'\e\\[[0-9;]*m'
   local pid_file
   pid_file=$(mktemp)
@@ -41,12 +54,19 @@ run_dev_server() {
         plain="${plain//"${BASH_REMATCH[0]}"/}"
       done
 
-      if [[ "$plain" =~ $missing_build ]]; then
+      local problem=0
+      if [[ $check_build -eq 1 && "$plain" =~ $missing_build ]]; then
+        problem=42
+      elif [[ $check_install -eq 1 && "$plain" =~ $missing_install ]]; then
+        problem=43
+      fi
+
+      if [[ $problem -ne 0 ]]; then
         while IFS= read -r -t 1 line; do
           printf '%s\n' "$line"
         done
         stop_process_tree "$(<"$pid_file")"
-        exit 42
+        exit "$problem"
       fi
     done
   }
@@ -54,8 +74,8 @@ run_dev_server() {
   local status=(${PIPESTATUS[@]})
   rm -f "$pid_file"
 
-  if [[ ${status[1]} -eq 42 ]]; then
-    return 42
+  if [[ ${status[1]} -eq 42 || ${status[1]} -eq 43 ]]; then
+    return "${status[1]}"
   fi
   return "${status[0]}"
 }
@@ -63,8 +83,11 @@ run_dev_server() {
 stop_process_tree() {
   local pid="$1"
 
-  if [[ -r "/proc/$pid/winpid" ]] && command -v taskkill >/dev/null 2>&1; then
-    MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$(<"/proc/$pid/winpid")" >/dev/null 2>&1
+  local winpid
+  winpid=$(cat "/proc/$pid/winpid" 2>/dev/null)
+
+  if [[ -n "$winpid" ]] && command -v taskkill >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$winpid" >/dev/null 2>&1
   else
     local child
     for child in $(pgrep -P "$pid" 2>/dev/null); do
