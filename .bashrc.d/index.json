@@ -4,6 +4,7 @@
     "frontend.sh",
     "backend.sh",
     "update.sh",
+    "wordpress.sh",
     "python.sh"
   ]
 }

@@ -43,6 +43,8 @@ _run_body() {
       echo "                    - backend  | b    - Create Symfony project"
       echo "  stop     | s    - Stop services:"
       echo "                    - backend  | b    - Stop backend and Docker"
+      echo "                    - wordpress | wp  - Stop Docker Compose for WordPress development"
+      echo "  wordpress | wp  - Start Docker Compose for WordPress development"
       echo "  credits         - Open the creator's site"
       echo "  help            - Show this help message"
       echo ""
@@ -80,6 +82,10 @@ _run_body() {
       run_project "composer.json" run_symfony
       ;;
 
+    wordpress|wp)
+      run_project "docker-compose.yml" run_wordpress
+      ;;
+
     create|c)
       case "$2" in
         frontend|f)
@@ -99,6 +105,9 @@ _run_body() {
       case "$2" in
         backend|b)
           run_project "composer.json" stop_symfony
+          ;;
+        wordpress|wp)
+          run_project "docker-compose.yml" stop_wordpress
           ;;
         *)
           echo "Unknown stop target: $2"
